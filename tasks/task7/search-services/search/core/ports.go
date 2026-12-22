@@ -10,9 +10,12 @@ type Words interface {
 }
 
 type DB interface {
-	Search(ctx context.Context, keyword string) ([]int, error)
-	SearchIndex(ctx context.Context, keyword string) ([]int, error)
-	Get(ctx context.Context, id int) (ComicsInfo, error)
+	Search(ctx context.Context, keywords []string, limit int) ([]ComicsInfo, error)
+	SearchIndex(ctx context.Context, keywords []string, limit int) ([]ComicsInfo, error)
+}
+
+type Rebuilder interface {
+	RebuildIndex(ctx context.Context) error
 }
 
 type Updater interface {

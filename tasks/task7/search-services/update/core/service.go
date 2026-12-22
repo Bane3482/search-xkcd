@@ -95,6 +95,7 @@ func (s *Service) Update(ctx context.Context) error {
 			s.log.Info("task finished successfully", "comics_id", result.ID)
 		} else {
 			s.log.Error("task finished with error", "comics_id", result.ID, "error", result.Error)
+			return result.Error
 		}
 	}
 

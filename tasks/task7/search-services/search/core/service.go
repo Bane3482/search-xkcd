@@ -1,11 +1,8 @@
 package core
 
 import (
-	"cmp"
 	"context"
 	"log/slog"
-	"maps"
-	"slices"
 )
 
 type Service struct {
@@ -29,56 +26,24 @@ func NewService(
 type Task func(context.Context) error
 
 func (s *Service) Search(ctx context.Context, phrase string, limit int) ([]ComicsInfo, error) {
-	return s.search(s.db.Search, ctx, phrase, limit)
+	return s.search(ctx, phrase, limit, s.db.Search)
 }
 
 func (s *Service) SearchIndex(ctx context.Context, phrase string, limit int) ([]ComicsInfo, error) {
-	return s.search(s.db.SearchIndex, ctx, phrase, limit)
+	return s.search(ctx, phrase, limit, s.db.SearchIndex)
 }
 
-type searcher func(context.Context, string) ([]int, error)
+type searcher func(context.Context, []string, int) ([]ComicsInfo, error)
 
-func (s *Service) search(searcher searcher, ctx context.Context, phrase string, limit int) ([]ComicsInfo, error) {
+func (s *Service) search(ctx context.Context, phrase string, limit int, search searcher) ([]ComicsInfo, error) {
 	keywords, err := s.words.Norm(ctx, phrase)
-
 	if err != nil {
 		s.log.Error("search service norm", "error", err)
 		return nil, err
 	}
 
-	count := make(map[int]int)
-
-	for _, keyword := range keywords {
-		IDs, err := searcher(ctx, keyword)
-
-		if err != nil {
-			s.log.Error("search service search", "error", err)
-			return nil, err
-		}
-
-		for _, id := range IDs {
-			count[id]++
-		}
+	if len(keywords) == 0 {
+		return []ComicsInfo{}, nil
 	}
-
-	relevant := slices.SortedFunc(maps.Keys(count), func(i, j int) int {
-		return cmp.Compare(count[j], count[i])
-	})
-
-	limit = min(len(relevant), limit)
-
-	result := make([]ComicsInfo, limit)
-
-	for i := 0; i < limit; i++ {
-		info, err := s.db.Get(ctx, relevant[i])
-
-		if err != nil {
-			s.log.Error("search service get", "error", err)
-			return nil, err
-		}
-
-		result[i] = info
-	}
-
-	return result, nil
+	return search(ctx, keywords, limit)
 }

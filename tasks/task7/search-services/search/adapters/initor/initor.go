@@ -6,29 +6,33 @@ import (
 	"sync"
 	"time"
 
-	"yadro.com/course/search/adapters/db"
+	"yadro.com/course/search/core"
 )
 
 type Initor struct {
-	db  *db.DB
-	log *slog.Logger
+	rebuilder core.Rebuilder
+	log       *slog.Logger
 }
 
-func New(log *slog.Logger, db *db.DB) *Initor {
+func New(log *slog.Logger, rebuilder core.Rebuilder) *Initor {
 	return &Initor{
-		db:  db,
-		log: log,
+		rebuilder: rebuilder,
+		log:       log,
 	}
 }
 
 func (init *Initor) work(ctx context.Context, waitTime time.Duration) {
+	err := init.rebuilder.RebuildIndex(ctx)
+	if err != nil {
+		init.log.Error("initialize index", "error", err)
+	}
 	ticker := time.NewTicker(waitTime)
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			err := init.db.RebuildIndex(ctx)
+			err := init.rebuilder.RebuildIndex(ctx)
 			if err != nil {
 				init.log.Error("initialize index", "error", err)
 			}

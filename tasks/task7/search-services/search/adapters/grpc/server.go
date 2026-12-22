@@ -2,6 +2,7 @@ package grpc
 
 import (
 	"context"
+	"math"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -24,8 +25,8 @@ func (s *Server) Ping(ctx context.Context, _ *emptypb.Empty) (*emptypb.Empty, er
 }
 
 func (s *Server) Search(ctx context.Context, req *searchpb.SearchRequest) (*searchpb.SearchReply, error) {
-	if req.Phrase == "" {
-		return nil, status.Error(codes.InvalidArgument, "empty phrase")
+	if err := validateSearchRequest(req); err != nil {
+		return nil, err
 	}
 
 	reply, err := s.service.Search(ctx, req.Phrase, int(req.Limit))
@@ -41,8 +42,8 @@ func (s *Server) Search(ctx context.Context, req *searchpb.SearchRequest) (*sear
 }
 
 func (s *Server) SearchIndex(ctx context.Context, req *searchpb.SearchRequest) (*searchpb.SearchReply, error) {
-	if req.Phrase == "" {
-		return nil, status.Error(codes.InvalidArgument, "empty phrase")
+	if err := validateSearchRequest(req); err != nil {
+		return nil, err
 	}
 
 	reply, err := s.service.SearchIndex(ctx, req.Phrase, int(req.Limit))
@@ -55,4 +56,14 @@ func (s *Server) SearchIndex(ctx context.Context, req *searchpb.SearchRequest) (
 		Comics: core.ToProtoComics(reply),
 		Total:  int64(len(reply)),
 	}, nil
+}
+
+func validateSearchRequest(req *searchpb.SearchRequest) error {
+	if req.GetPhrase() == "" {
+		return status.Error(codes.InvalidArgument, "empty phrase")
+	}
+	if req.Limit < 1 || req.Limit > math.MaxInt {
+		return status.Error(codes.InvalidArgument, "limit must be a positive int")
+	}
+	return nil
 }

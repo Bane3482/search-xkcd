@@ -26,8 +26,6 @@ func encodeReply(w io.Writer, reply any) error {
 func NewMetricsHandler() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		metrics.WritePrometheus(w, true)
-
-		w.WriteHeader(http.StatusOK)
 	}
 }
 
@@ -76,6 +74,7 @@ func NewLoginHandler(log *slog.Logger, auth Authenticator) http.HandlerFunc {
 		if err := decoder.Decode(&info); err != nil {
 			log.Error("login decode info", "error", err)
 			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
 		}
 
 		token, err := auth.Login(info.User, info.Password)
@@ -83,13 +82,13 @@ func NewLoginHandler(log *slog.Logger, auth Authenticator) http.HandlerFunc {
 		if err != nil {
 			log.Error("auth login", "error", err)
 			http.Error(w, err.Error(), http.StatusUnauthorized)
+			return
 		}
 
 		w.WriteHeader(http.StatusOK)
 
 		if _, err = fmt.Fprintf(w, "%s", token); err != nil {
 			log.Error("write token", "error", err)
-			http.Error(w, err.Error(), http.StatusInternalServerError)
 		}
 	}
 }
@@ -100,6 +99,7 @@ func NewUpdateHandler(log *slog.Logger, updater core.Updater) http.HandlerFunc {
 			if errors.Is(err, core.ErrAlreadyExists) {
 				log.Info("update handle status accepted")
 				w.WriteHeader(http.StatusAccepted)
+				return
 			}
 			log.Error("update handle update", "error", err)
 			w.WriteHeader(http.StatusInternalServerError)

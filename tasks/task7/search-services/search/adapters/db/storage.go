@@ -28,68 +28,44 @@ func New(log *slog.Logger, address string) (*DB, error) {
 	}, nil
 }
 
-func (db *DB) Search(ctx context.Context, keyword string) ([]int, error) {
-	var IDs []int
-	err := db.conn.SelectContext(
-		ctx,
-		&IDs,
-		"SELECT comics_id FROM update_schema.comics WHERE $1=ANY(words)",
-		keyword,
-	)
+func (db *DB) Search(ctx context.Context, keywords []string, limit int) ([]core.ComicsInfo, error) {
+	const query = `
+		SELECT c.comics_id, c.comics_url
+		FROM update_schema.comics AS c
+		CROSS JOIN LATERAL unnest(c.words) AS w(keyword)
+		WHERE c.words && $1::text[] AND w.keyword = ANY($1)
+		GROUP BY c.comics_id
+		ORDER BY count(DISTINCT w.keyword) DESC, c.comics_id
+		LIMIT $2`
+	return db.findComics(ctx, query, keywords, limit)
+}
 
-	if err != nil {
+func (db *DB) SearchIndex(ctx context.Context, keywords []string, limit int) ([]core.ComicsInfo, error) {
+	const query = `
+		SELECT c.comics_id, c.comics_url
+		FROM search_schema.keywords AS k
+		CROSS JOIN LATERAL unnest(k.ids) AS hit(comics_id)
+		JOIN update_schema.comics AS c ON c.comics_id = hit.comics_id
+		WHERE k.keyword = ANY($1::text[])
+		GROUP BY c.comics_id
+		ORDER BY count(DISTINCT k.keyword) DESC, c.comics_id
+		LIMIT $2`
+	return db.findComics(ctx, query, keywords, limit)
+}
+
+func (db *DB) findComics(ctx context.Context, query string, keywords []string, limit int) ([]core.ComicsInfo, error) {
+	comics := make([]core.ComicsInfo, 0)
+	if err := db.conn.SelectContext(ctx, &comics, query, keywords, limit); err != nil {
 		db.log.Error("db client search", "error", err)
 		return nil, err
 	}
-
-	return IDs, nil
-}
-
-func (db *DB) SearchIndex(ctx context.Context, keyword string) ([]int, error) {
-	var IDs []int
-	err := db.conn.SelectContext(
-		ctx,
-		&IDs,
-		"SELECT DISTINCT unnest(ids) FROM search_schema.keywords WHERE $1=keyword",
-		keyword,
-	)
-
-	if err != nil {
-		db.log.Error("db client search", "error", err)
-		return nil, err
-	}
-
-	return IDs, nil
-}
-
-func (db *DB) Get(ctx context.Context, id int) (core.ComicsInfo, error) {
-	var comics core.ComicsInfo
-
-	err := db.conn.GetContext(
-		ctx,
-		&comics,
-		"SELECT comics_id, comics_url FROM update_schema.comics WHERE comics_id=$1",
-		id,
-	)
-
-	if err != nil {
-		db.log.Error("db client get", "error", err)
-		return core.ComicsInfo{}, err
-	}
-
 	return comics, nil
 }
 
 func (db *DB) RebuildIndex(ctx context.Context) error {
-	tx, err := db.conn.BeginTxx(ctx, nil)
-	if err != nil {
-		return err
-	}
-
-	defer tx.Rollback()
-
-	_, err = tx.ExecContext(ctx, `
-		DELETE FROM search_schema.keywords;
+	// Keep both statements in one call so PostgreSQL rolls back the truncation if the insert fails.
+	_, err := db.conn.ExecContext(ctx, `
+		TRUNCATE TABLE search_schema.keywords;
 
 		INSERT INTO search_schema.keywords (keyword, ids)
 		SELECT keyword, array_agg(comics_id ORDER BY comics_id)
@@ -99,9 +75,5 @@ func (db *DB) RebuildIndex(ctx context.Context) error {
 		) AS comics_words
 		GROUP BY keyword;
 	`)
-	if err != nil {
-		return err
-	}
-
-	return tx.Commit()
+	return err
 }
