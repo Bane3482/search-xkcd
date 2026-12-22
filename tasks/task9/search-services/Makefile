@@ -17,7 +17,8 @@ protolint:
 golint:
 	golangci-lint run -E gocritic -v ./...
 
+.PHONY: test
 test:
-	go test -race -coverprofile cover.out \
-		$(shell go list ./... | egrep -v 'yadro.com/course/(proto|api$$|update$$|words$$|search$$)')
-	go tool cover -html cover.out -o cover.html
+	go test -race -count=1 -coverprofile=cover.out $$(go list ./... | grep -v '^yadro.com/course/proto/')
+	go tool cover -html=cover.out -o cover.html
+	awk -f coverage.awk cover.out

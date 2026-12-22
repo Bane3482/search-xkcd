@@ -11,6 +11,10 @@ type Updater interface {
 	Drop(context.Context) error
 }
 
+type EventBroker interface {
+	Publish(key []byte, value []byte) error
+}
+
 type DB interface {
 	Add(context.Context, Comics) error
 	Stats(context.Context) (DBStats, error)

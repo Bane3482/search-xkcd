@@ -8,11 +8,13 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"syscall"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/reflection"
 	updatepb "yadro.com/course/proto/update"
 	"yadro.com/course/update/adapters/db"
+	"yadro.com/course/update/adapters/eventbroker"
 	updategrpc "yadro.com/course/update/adapters/grpc"
 	"yadro.com/course/update/adapters/words"
 	"yadro.com/course/update/adapters/xkcd"
@@ -24,20 +26,17 @@ func main() {
 
 	// config
 	var configPath string
-	flag.StringVar(&configPath, "config", "config.yaml", "server configuration file")
+	flag.StringVar(&configPath, "config", "", "server configuration file")
 	flag.Parse()
-	cfg := config.MustLoad(configPath)
-
-	// logger
-	log := mustMakeLogger(cfg.LogLevel)
-
-	if err := run(cfg, log); err != nil {
-		log.Error("server failed", "error", err)
+	if err := run(configPath); err != nil {
+		slog.Error("server failed", "error", err)
 		os.Exit(1)
 	}
 }
 
-func run(cfg config.Config, log *slog.Logger) error {
+func run(configPath string) error {
+	cfg := config.MustLoad(configPath)
+	log := mustMakeLogger(cfg.LogLevel)
 	log.Info("starting server")
 	log.Debug("debug messages are enabled")
 
@@ -50,22 +49,9 @@ func run(cfg config.Config, log *slog.Logger) error {
 		return fmt.Errorf("failed to migrate db: %v", err)
 	}
 
-	// xkcd adapter
-	xkcd, err := xkcd.NewClient(cfg.XKCD.URL, cfg.XKCD.Timeout, log)
+	updater, err := newUpdater(cfg, log, storage)
 	if err != nil {
-		return fmt.Errorf("failed create XKCD client: %v", err)
-	}
-
-	// words adapter
-	words, err := words.NewClient(cfg.WordsAddress, log)
-	if err != nil {
-		return fmt.Errorf("failed create Words client: %v", err)
-	}
-
-	// service
-	updater, err := core.NewService(log, storage, xkcd, words, cfg.XKCD.Concurrency)
-	if err != nil {
-		return fmt.Errorf("failed create Update service: %v", err)
+		return err
 	}
 
 	// grpc server
@@ -74,14 +60,37 @@ func run(cfg config.Config, log *slog.Logger) error {
 		return fmt.Errorf("failed to listen: %v", err)
 	}
 
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	return serve(ctx, listener, updater, log)
+}
+
+func newUpdater(cfg config.Config, log *slog.Logger, storage core.DB) (core.Updater, error) {
+	// xkcd adapter
+	xkcd, err := xkcd.NewClient(cfg.XKCD.URL, cfg.XKCD.Timeout, log)
+	if err != nil {
+		return nil, fmt.Errorf("failed create XKCD client: %v", err)
+	}
+
+	// words adapter
+	words, err := words.NewClient(cfg.WordsAddress, log)
+	if err != nil {
+		return nil, fmt.Errorf("failed create Words client: %v", err)
+	}
+
+	// event broker
+	eventBroker, err := eventbroker.NewBroker(cfg.BrokerAddress, log)
+	if err != nil {
+		return nil, fmt.Errorf("failed create event broker: %v", err)
+	}
+
+	return core.NewService(log, storage, xkcd, words, eventBroker, cfg.XKCD.Concurrency)
+}
+
+func serve(ctx context.Context, listener net.Listener, updater core.Updater, log *slog.Logger) error {
 	s := grpc.NewServer()
 	updatepb.RegisterUpdateServer(s, updategrpc.NewServer(updater))
 	reflection.Register(s)
-
-	// context for Ctrl-C
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-	defer stop()
-
 	go func() {
 		<-ctx.Done()
 		log.Debug("shutting down server")

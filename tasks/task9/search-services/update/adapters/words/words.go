@@ -2,7 +2,6 @@ package words
 
 import (
 	"context"
-	"errors"
 	"log/slog"
 
 	"google.golang.org/grpc"
@@ -27,9 +26,11 @@ func NewClient(address string, log *slog.Logger) (*Client, error) {
 }
 
 func (c Client) Norm(ctx context.Context, phrase string) ([]string, error) {
-	return nil, nil
-}
+	resp, err := c.client.Norm(ctx, &wordspb.WordsRequest{Phrase: phrase})
 
-func (c Client) Ping(ctx context.Context) error {
-	return errors.New("implement me")
+	if err != nil {
+		return nil, err
+	}
+
+	return resp.Words, nil
 }
